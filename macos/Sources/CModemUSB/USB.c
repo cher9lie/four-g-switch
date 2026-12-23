@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <pthread.h>
 #include <IOKit/IOKitLib.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <SystemConfiguration/SystemConfiguration.h>
@@ -13,7 +14,24 @@
 
 #define VID 0x2ca3
 #define PID 0x4006
-struct fg_usb { libusb_context *context; libusb_device_handle *handle; unsigned char input, output; int claimed; };
+// On macOS the last libusb_exit can wait for the hotplug thread while that
+// thread is attaching a re-enumerated modem. Keep one context for the process.
+// Only initialization is serialized; a failed initialization can be retried.
+// Every session still releases its interface and handle, including on errors.
+static libusb_context *shared_context(void) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static libusb_context *context = NULL;
+    pthread_mutex_lock(&lock);
+    if (!context) {
+        libusb_context *candidate = NULL;
+        if (libusb_init(&candidate) == 0) context = candidate;
+    }
+    libusb_context *result = context;
+    pthread_mutex_unlock(&lock);
+    return result;
+}
+
+struct fg_usb { libusb_device_handle *handle; unsigned char input, output; int claimed; };
 static void fail(char *error, size_t capacity, const char *message) { if(error && capacity) snprintf(error, capacity, "%s", message); }
 static double milliseconds(void) { struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000.0+t.tv_nsec/1000000.0; }
 
@@ -27,13 +45,13 @@ void fg_close(fg_usb *usb) {
     if(!usb)return;
     if(usb->claimed)libusb_release_interface(usb->handle,2);
     if(usb->handle)libusb_close(usb->handle);
-    if(usb->context)libusb_exit(usb->context);
     free(usb);
 }
 fg_usb *fg_open(char *error,size_t capacity) {
     fg_usb *usb=calloc(1,sizeof(*usb));if(!usb){fail(error,capacity,"内存不足");return NULL;}
-    if(libusb_init(&usb->context)<0){fail(error,capacity,"无法初始化 USB");fg_close(usb);return NULL;}
-    libusb_device **devices=NULL;ssize_t count=libusb_get_device_list(usb->context,&devices);int found=0;
+    libusb_context *context = shared_context();
+    if(!context){fail(error,capacity,"无法初始化 USB");fg_close(usb);return NULL;}
+    libusb_device **devices=NULL;ssize_t count=libusb_get_device_list(context,&devices);int found=0;
     libusb_device *target=NULL;
     if(count<0){fail(error,capacity,"无法枚举 USB 设备");fg_close(usb);return NULL;}
     for(ssize_t i=0;i<count;i++){struct libusb_device_descriptor d;if(!libusb_get_device_descriptor(devices[i],&d)&&d.idVendor==VID&&d.idProduct==PID){found++;target=devices[i];}}
@@ -81,7 +99,8 @@ int fg_command(fg_usb *usb,const char *command,char *response,size_t capacity,un
 }
 int fg_protocol_matches(int mode) {
     if(mode!=0&&mode!=1)return 0;
-    libusb_context *context=NULL;if(libusb_init(&context)<0)return 0;
+    libusb_context *context = shared_context();
+    if(!context)return 0;
     libusb_device **devices=NULL;ssize_t count=libusb_get_device_list(context,&devices);int found=0,matches=0;
     for(ssize_t i=0;i<count;i++){
         struct libusb_device_descriptor d;if(libusb_get_device_descriptor(devices[i],&d)||d.idVendor!=VID||d.idProduct!=PID)continue;found++;
@@ -93,7 +112,8 @@ int fg_protocol_matches(int mode) {
         }
         libusb_free_config_descriptor(c);
     }
-    if(devices)libusb_free_device_list(devices,1);libusb_exit(context);return found==1&&matches;
+    if(devices)libusb_free_device_list(devices,1);
+    return found==1&&matches;
 }
 static int number_property(io_registry_entry_t service,CFStringRef key) {
     CFTypeRef value=IORegistryEntryCreateCFProperty(service,key,kCFAllocatorDefault,0);int result=-1;
