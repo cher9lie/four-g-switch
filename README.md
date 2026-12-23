@@ -1,3 +1,5 @@
+<img src="assets/FourGSwitch.png" width="104" alt="FourGSwitch">
+
 # 4G 网卡开关 / FourGSwitch
 
 [![Build native apps](https://github.com/cher9lie/four-g-switch/actions/workflows/build.yml/badge.svg)](https://github.com/cher9lie/four-g-switch/actions/workflows/build.yml)
@@ -18,13 +20,13 @@ Windows 使用原生 WPF 托盘面板，Mac 使用原生 SwiftUI 菜单栏面板
 | Mac Apple Silicon，M 系列 | `macos-arm64.dmg` 或 `.zip` | Apple 原生菜单栏面板 |
 | Mac Intel | `macos-x86_64.dmg` 或 `.zip` | Apple 原生菜单栏面板 |
 
-文件名带版本号，例如 `FourGSwitch-3.0.0-beta.2-win-x64.zip`。Windows 版本自带 .NET，不用额外安装运行库。Mac 版本自带 USB 库，不用安装 Homebrew。
+文件名带版本号，例如 `FourGSwitch-3.0.0-beta.3-win-x64.zip`。Windows 版本自带 .NET，不用额外安装运行库。Mac 版本自带 USB 库，不用安装 Homebrew。
 
 系统要求：Windows 11；macOS 13 或更高版本。仅支持第一代 DJI 4G 模块，USB 标识 **`2CA3:4006`**。
 
 **驱动要求与验证范围：** Windows 需要与处理器架构匹配、且支持该硬件 ID 的网卡和 AT 串口驱动。Windows ARM64 的安装包是原生 ARM64 应用，但并不包含或保证提供适用的 Quectel ARM64 驱动。x64 驱动不能替代 ARM64 驱动。Mac 直接使用打包的 libusb 访问 AT 接口。
 
-首次跨平台发行是测试版：CI 会在四种架构上分别编译、执行协议及状态检查，并核对二进制架构；这不等于四个平台都已连接实体网卡验证。Windows x64 设备逻辑来自已实测的 2.1 版；Mac 和 Windows ARM64 的实物兼容性仍需验证。
+首次跨平台发行是测试版：CI 会在四种架构上分别编译、执行协议及状态检查，并核对二进制架构；这不等于四个平台都已连接实体网卡验证。Windows x64 设备逻辑来自已实测的 2.1 版；Intel Mac 已完成第一代模块双向切换实测，Apple Silicon 和 Windows ARM64 仍需实体模块验证。
 
 ## Windows
 

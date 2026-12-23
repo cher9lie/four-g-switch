@@ -18,6 +18,7 @@ NAME="FourGSwitch-$VERSION-macos-$EXPECTED_ARCH"
 STAGE="$ROOT/dist/$NAME"
 APP="$STAGE/FourGSwitch.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources/ThirdParty"
+cp "$ROOT/assets/FourGSwitch.icns" "$APP/Contents/Resources/"
 cp "$BIN_DIR/FourGSwitch" "$APP/Contents/MacOS/FourGSwitch"
 cp -L "$LIBUSB_PREFIX/lib/libusb-1.0.0.dylib" "$APP/Contents/Frameworks/libusb-1.0.0.dylib"
 OLD_LIBRARY="$(otool -L "$APP/Contents/MacOS/FourGSwitch" | awk '/libusb-1.0/{print $1;exit}')"
@@ -34,7 +35,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>FourGSwitch</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>3.0.0</string>
-  <key>CFBundleVersion</key><string>30002</string>
+  <key>CFBundleVersion</key><string>30003</string>
+  <key>CFBundleIconFile</key><string>FourGSwitch.icns</string>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>

@@ -1,9 +1,14 @@
-Mac 原生界面与系统集成更新：系统开关、可调整大小的独立面板、键盘快捷键、VoiceOver 状态标签及重要变化播报，适配减少透明度、增强对比度和减少动态效果。
+## 修复 Mac 切换卡住的问题
 
-通过 Apple App Intents 提供五个动作：查询状态、在 Mac 使用、准备给 Windows 使用、设置目标模式、打开面板。状态以结构化字段返回，方便快捷指令条件判断；注册四个 App Shortcuts。界面与系统动作共用设备入口，拒绝并发写入，失败或切换中不会返回旧的成功状态。
+之前，模块可能已经切回 Windows，菜单栏却一直显示“正在切换”。新版在 USB 重连期间复用 libusb 上下文，避免设备接入与关闭操作互相等待。程序仍会核对 USB 模式和自动联网设置，确认后才提示可以拔下网卡。
 
-四种原生构建：Windows x64 / ARM64、Mac Apple Silicon / Intel。Mac 两架构均生成并校验实际 App Intents 元数据。Windows 设备逻辑未改变。
+在 Intel Mac（macOS 15.8.4）上使用第一代 DJI 4G 模块完成双向切换及菜单栏手动测试。Apple Silicon 和 Windows ARM64 仍待实体模块验证。
 
-下载：Windows 解压 ZIP 后运行 FourGSwitch.exe；Mac 打开对应架构 DMG，把应用拖入“应用程序”并首次启动，再到快捷指令中搜索 FourGSwitch。
+## 新图标与下载
 
-这是公开测试版。Mac 包采用临时签名，未通过 Developer ID 公证。Mac 实体 USB、VoiceOver 和 Siri 操作仍需真实设备验证；Windows ARM64 需要适配该硬件的 ARM64 驱动，安装包不提供专有驱动。CI 构建与自检不能替代实机验证。请参阅 README 和 docs/validation.md。
+Mac 和 Windows 应用已内置新图标。也可单独下载 FourGSwitch.png、FourGSwitch.icns 或 FourGSwitch.ico。SHA256SUMS.txt 包含安装包与图标的校验值。
+
+- Mac M 系列请选择 macos-arm64，Intel 请选择 macos-x86_64。退出旧版后打开 DMG，将应用拖入“应用程序”。
+- Windows Intel / AMD 请选择 win-x64，ARM 设备请选择 win-arm64。解压后运行 FourGSwitch.exe。Windows 设备控制逻辑未变。
+
+本版为公开测试版。Mac 采用临时签名，未经 Apple 公证。Windows 需另备适配设备的驱动。切换前请退出 DJOneHub，切换期间请保持 USB 连接。

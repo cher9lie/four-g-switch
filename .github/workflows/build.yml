@@ -83,7 +83,9 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           cd release-files
-          sha256sum *.zip *.dmg > SHA256SUMS.txt
+          cp ../assets/FourGSwitch.{icns,png} .
+          cp ../windows/app.ico FourGSwitch.ico
+          sha256sum *.zip *.dmg FourGSwitch.{icns,png,ico} > SHA256SUMS.txt
           args=()
           if [[ "$TAG" == *-* ]]; then args+=(--prerelease); fi
-          gh release create "$TAG" ./*.zip ./*.dmg SHA256SUMS.txt --verify-tag --title "4G 网卡开关 $TAG" --notes-file ../docs/release-notes.md "${args[@]}"
+          gh release create "$TAG" ./*.zip ./*.dmg FourGSwitch.{icns,png,ico} SHA256SUMS.txt --verify-tag --title "4G 网卡开关 $TAG" --notes-file ../docs/release-notes.md "${args[@]}"

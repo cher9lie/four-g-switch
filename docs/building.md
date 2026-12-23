@@ -51,8 +51,8 @@ bash scripts/package-macos.sh arm64
 ## GitHub Release
 
 ```bash
-git tag v3.0.0-beta.2
-git push origin v3.0.0-beta.2
+git tag v3.0.0-beta.3
+git push origin v3.0.0-beta.3
 ```
 
 四个平台通过后自动发布预发行版。常规 push / PR 只构建，不发布。Actions 的 release job 才拥有 contents:write；测试 job 只有只读权限，不使用用户 API token。

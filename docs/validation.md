@@ -17,7 +17,9 @@ CI 验证与实体设备验证分开记录。
 
 原 Windows x64 2.1 版的相同控制流程曾在 DJI 第一代模块验证模式往返、自动联网恢复、USB 类型和绑定源地址的连通性。参考耗时：切回 Mac/iPad 约 2 秒；Windows 取得地址约 37.5 秒。
 
-3.0 的 Windows 运行时升级到 .NET 10；自动测试会覆盖所有构建架构，但不能替代设备连通测试。Mac 两种架构和 Windows ARM64 的首次公开发行均属于待实物验证的测试版。
+3.0 的 Windows 运行时升级到 .NET 10；自动测试会覆盖所有构建架构，但不能替代设备连通测试。Apple Silicon 和 Windows ARM64 仍需实体模块验证。
+
+3.0.0-beta.3 的 USB 修复在 Intel Mac、macOS 15.8.4 和第一代模块上完成了 Windows → Mac → Windows 往返测试。自动测试用时约 6.6 秒，菜单栏手动操作也显示“可以拔下网卡”。复测前请退出其他网卡工具，仅连接一张已准备给 Windows 使用的模块。在配置好 LIBUSB_PREFIX 的 macos 目录中运行 `FOURG_USB_ROUNDTRIP=1 swift test --filter USBReconnectTests`。测试会改变模块配置，可能使用移动数据。
 
 Mac 的 IOKit 网络检测只查看 USB 祖先匹配 `2CA3:4006` 的接口，不会把 Wi-Fi 的地址当成模块上网成功。检测有效 IPv4 不代表外网出口一定正常。
 

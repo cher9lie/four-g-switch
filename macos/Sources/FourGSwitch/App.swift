@@ -64,7 +64,7 @@ import ModemCore
 }
 
 enum AppVersion {
-    static var current: String { Bundle.main.object(forInfoDictionaryKey: "FGReleaseVersion") as? String ?? "3.0.0-beta.2" }
+    static var current: String { Bundle.main.object(forInfoDictionaryKey: "FGReleaseVersion") as? String ?? "3.0.0-beta.3" }
 }
 
 struct WidgetView: View {
