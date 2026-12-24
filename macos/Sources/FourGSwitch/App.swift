@@ -5,6 +5,7 @@ import ModemCore
 
 @MainActor final class AppModel: ObservableObject {
     static let shared = AppModel()
+    let updates = Updates()
     @Published private(set) var presentation = DeviceStatus()
     private let coordinator = DeviceCoordinator.shared
     private var observer: Task<Void, Never>?
@@ -23,6 +24,7 @@ import ModemCore
             presentation = demoStatus ?? DeviceStatus(snapshot: Snapshot(mode: .apple, autoConnect: true, protocolApplied: true, networkReady: true))
             return
         }
+        updates.start()
         observer = Task { [weak self, coordinator] in
             let stream = await coordinator.updates()
             for await value in stream {
@@ -69,6 +71,8 @@ enum AppVersion {
 
 struct WidgetView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var updates: Updates
+    init(model: AppModel) { self.model = model; self.updates = model.updates }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -93,11 +97,21 @@ struct WidgetView: View {
                     Button("打开独立面板") { ControlPanelPresenter.shared.show() }.keyboardShortcut("o", modifiers: .command)
                     Button("复制诊断", action: model.copyDiagnostic).keyboardShortcut("c", modifiers: [.command, .shift])
                     Divider()
+                    Button(updates.checking ? "正在检查更新…" : "检查更新") {
+                        Task { await updates.check(manual: true) }
+                    }.disabled(updates.checking)
+                    Toggle("自动检查更新", isOn: $updates.automatic)
+                    Divider()
                     Button("退出") { if !model.isWorking { NSApplication.shared.terminate(nil) } }
                         .keyboardShortcut("q", modifiers: .command).disabled(model.isWorking)
                 } label: { Label("更多选项", systemImage: "ellipsis").labelStyle(.iconOnly).frame(minWidth: 28, minHeight: 28) }
                 .menuStyle(.borderlessButton).fixedSize().help("更多选项")
                 .accessibilityIdentifier("four-g-more")
+            }
+            if let version = updates.latest, let url = updates.download {
+                Link("查看新版 " + version, destination: url).font(.callout)
+            } else if let message = updates.message {
+                Text(message).font(.callout).foregroundStyle(.secondary)
             }
             Toggle("在这台 Mac 使用", isOn: selection)
                 .toggleStyle(.switch).tint(model.connected ? Color.green : Color.orange)

@@ -30,9 +30,10 @@ static class Entry {
         try {
             AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges",false);
             AppContext.SetSwitch("Switch.System.Windows.DoNotUsePresentationDpiCapabilityTier2OrGreater",false);
-            if(args.Length==2 && args[0]=="--diagnose") { File.WriteAllText(args[1],Modem.Read().Describe(),Encoding.UTF8); return 0; }
+            if(args.Length==2 && args[0]=="--device-worker") return DeviceWorker.Serve(args[1]);
+            if(args.Length==2 && args[0]=="--diagnose") { File.WriteAllText(args[1],DeviceWorker.Read().GetAwaiter().GetResult().Describe(),Encoding.UTF8); return 0; }
             if(args.Length==2 && args[0]=="--self-test") {
-                Tests.Run(); WidgetTests.Run(); ProtocolFixtures.Run(); File.WriteAllText(args[1],"PASS: modem protocol, shared fixtures, reconnect, auto-connect recovery, verified green state",Encoding.UTF8); return 0;
+                DeviceWorker.SelfTest(); Updates.SelfTest(); Tests.Run(); WidgetTests.Run(); ProtocolFixtures.Run(); File.WriteAllText(args[1],"PASS: modem protocol, shared fixtures, reconnect, auto-connect recovery, verified green state",Encoding.UTF8); return 0;
             }
             if(args.Length==2 && args[0]=="--render-previews") { Previews.Render(args[1]); return 0; }
             if(args.Length==2 && args[0]=="--write-icon") { using(var icon=TrayArt.Make("#8d8d8d"))using(var file=File.Create(args[1]))icon.Save(file);return 0; }
@@ -71,8 +72,8 @@ sealed class Palette {
 }
 
 static class VisualState {
-    public static bool Green(State s) { return s!=null && s.Mode==0 && s.Auto==1 && !string.IsNullOrEmpty(s.Address); }
-    public static bool AppleReady(State s) { return s!=null && s.Mode==1 && s.Auto==1; }
+    public static bool Green(State s) { return s!=null && s.Applied && s.Mode==0 && s.Auto==1 && !string.IsNullOrEmpty(s.Address); }
+    public static bool AppleReady(State s) { return s!=null && s.Applied && s.Mode==1 && s.Auto==1; }
 }
 
 sealed class WidgetWindow : Window {
@@ -123,6 +124,7 @@ sealed class WidgetWindow : Window {
         if(busy) { headline.Text="正在切换";status.Text="请勿拔出网卡";notice.Text=ShortProgress(progress);notice.Visibility=Visibility.Visible; }
         else if(error!=null) { bool absent=error.StartsWith("请连接");headline.Text=absent?"未连接网卡":"状态待确认";status.Text=absent?"插入后自动识别":"刷新后重试";notice.Text=error;notice.Visibility=Visibility.Visible; }
         else if(current==null) { headline.Text="正在识别";status.Text="请稍候"; }
+        else if(!current.Applied) { headline.Text="接口待确认";status.Text="请保持连接并刷新"; }
         else if(green) { headline.Text="本机使用";status.Text="Windows 已连接"; }
         else if(VisualState.AppleReady(current)) { headline.Text="iPad / Mac";status.Text="可以拔下网卡"; }
         else if(current.Mode==0 && current.Auto==1) { headline.Text="等待网络";status.Text="Windows 模式已开启"; }
@@ -132,8 +134,12 @@ sealed class WidgetWindow : Window {
         Power.ToolTip=action;AutomationProperties.SetName(Power,action);
         AutomationProperties.SetHelpText(Power,headline.Text+"，"+status.Text);
     }
+    public void Elapsed(int seconds) {
+        if(busy) status.Text=$"请勿拔出网卡 · {seconds} 秒";
+    }
     static string ShortProgress(string p) {
-        if(string.IsNullOrEmpty(p))return "正在读取网卡配置";
+        if(string.IsNullOrEmpty(p)||p.Contains("读取"))return "正在读取网卡配置";
+        if(p.Contains("恢复 Windows"))return "正在恢复 Windows 连接";
         if(p.Contains("重启"))return "正在等待模块重启";
         if(p.Contains("数据连接"))return "正在建立数据连接";
         if(p.Contains("网络地址"))return "正在等待网络地址";
@@ -177,6 +183,11 @@ sealed class WidgetHost : IDisposable {
     readonly DispatcherTimer timer;readonly SemaphoreSlim gate=new SemaphoreSlim(1,1);
     readonly EventWaitHandle signal,quitSignal;readonly RegisteredWaitHandle registration,quitRegistration;
     readonly Forms.ToolStripMenuItem pin;
+    readonly Updates updates;
+    readonly Stopwatch elapsed=new();
+    readonly DispatcherTimer clock=new() { Interval=TimeSpan.FromSeconds(1) };
+    int operation;
+    string lastSwitch="尚未切换";
     State state;bool busy;string error;Drawing.Icon icon;
     public WidgetHost(Application application) {
         app=application;window=new WidgetWindow(false,Palette.SystemDark());
@@ -184,6 +195,7 @@ sealed class WidgetHost : IDisposable {
         var menu=new Forms.ContextMenuStrip();menu.Items.Add("打开小面板",null,(s,e)=>window.ShowPanel());
         menu.Items.Add("刷新状态",null,async(s,e)=>await Refresh());
         pin=new Forms.ToolStripMenuItem("面板置顶") { CheckOnClick=true };pin.CheckedChanged+=(s,e)=>window.Topmost=pin.Checked;menu.Items.Add(pin);
+        updates=new Updates(menu,tray);
         menu.Items.Add("复制诊断",null,(s,e)=>Copy());menu.Items.Add(new Forms.ToolStripSeparator());menu.Items.Add("退出",null,(s,e)=>Exit());
         tray.ContextMenuStrip=menu;
         tray.MouseClick+=async(s,e)=>{ if(e.Button==Forms.MouseButtons.Left) { if(state==null)window.ShowPanel();else await Change(); } };
@@ -194,10 +206,11 @@ sealed class WidgetHost : IDisposable {
         quitSignal=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\FourGSwitch.Native.Quit");
         quitRegistration=ThreadPool.RegisterWaitForSingleObject(quitSignal,(s,t)=>app.Dispatcher.BeginInvoke((Action)(()=>Exit())),null,-1,false);
         timer=new DispatcherTimer { Interval=TimeSpan.FromSeconds(5) };timer.Tick+=async(s,e)=>await Refresh();
+        clock.Tick+=(s,e)=>window.Elapsed((int)elapsed.Elapsed.TotalSeconds);
         SystemEvents.UserPreferenceChanged+=ThemeChanged;
         Paint();tray.Visible=true;
     }
-    public void Start(bool background) { if(!background)window.ShowPanel();timer.Start();app.Dispatcher.BeginInvoke((Action)(async()=>await Refresh())); }
+    public void Start(bool background) { if(!background)window.ShowPanel();timer.Start();app.Dispatcher.BeginInvoke((Action)updates.Start);app.Dispatcher.BeginInvoke((Action)(async()=>await Refresh())); }
     void ThemeChanged(object s,UserPreferenceChangedEventArgs e) { app.Dispatcher.BeginInvoke((Action)(()=>{window.ApplyTheme(Palette.SystemDark());Paint();})); }
     void Paint() {
         window.Apply(state,busy,busy?error:null,busy?null:error);
@@ -208,31 +221,47 @@ sealed class WidgetHost : IDisposable {
     async Task Refresh() {
         if(busy)return;
         if(!await gate.WaitAsync(0))return;
-        try { state=await Task.Run(()=>Modem.Read());error=null; }
+        try {
+            state=await Task.Run(()=>DeviceWorker.Read());
+            if(!busy)error=null;
+        }
         catch(Exception e) { state=null;error=Friendly(e.Message); }
-        finally { Paint();gate.Release(); }
+        finally { gate.Release();Paint(); }
     }
     async Task Change() {
         if(state==null || busy)return;
+        int id=++operation;
+        int target=state.Mode==0&&state.Auto==1?1:0;
+        elapsed.Restart();clock.Start();
         busy=true;error="正在读取网卡配置";Paint();
         // A background read must not silently consume a user's click. Queue behind it once.
-        await gate.WaitAsync();
-        if(state==null) {busy=false;error="状态待确认，请刷新后重试。";Paint();gate.Release();return;}
-        // Unverified auto-connect settings are repaired before treating the button as an off action.
-        int target=state.Mode==0&&state.Auto==1?1:0;
+        bool owned=false;
         try {
-            state=await Task.Run(()=>Modem.Switch(target,t=>app.Dispatcher.BeginInvoke((Action)(()=>{error=t;Paint();}))));error=null;
-        } catch(Exception e) { state=null;error=Friendly(e.Message);window.ShowPanel(); }
-        finally {busy=false;Paint();gate.Release();}
+            owned=await gate.WaitAsync(TimeSpan.FromSeconds(15));
+            if(!owned || state==null) throw new IOException("读取未完成，请刷新后重试。");
+            state=await Task.Run(()=>DeviceWorker.Switch(target,t=>app.Dispatcher.BeginInvoke((Action)(()=>{
+                if(busy && operation==id) { error=t;Paint(); }
+            }))));
+            lastSwitch=$"已核对模式 {target}，耗时 {elapsed.Elapsed.TotalSeconds:F1} 秒";
+            error=null;
+        } catch(Exception e) {
+            lastSwitch=$"{error}，耗时 {elapsed.Elapsed.TotalSeconds:F1} 秒，{Friendly(e.Message)}";
+            state=null;error=Friendly(e.Message);window.ShowPanel();
+        }
+        finally {
+            clock.Stop();elapsed.Stop();busy=false;
+            if(owned)gate.Release();
+            Paint();
+        }
     }
     static string Friendly(string text) {
         if(text.StartsWith("未发现网卡"))return "请连接大疆 4G 模块。";
         if(text.Contains("被占用"))return "控制接口被占用，请先关闭其他网卡工具。";
         return text;
     }
-    void Copy() { try { Clipboard.SetText((state==null?"未读取到配置\r\n":state.Describe())+"状态："+(error??"已读取")+"\r\n版本：3.0.0"); } catch {} }
+    void Copy() { try { Clipboard.SetText((state==null?"未读取到配置\r\n":state.Describe())+"状态："+(error??"已读取")+"\r\n上次切换："+lastSwitch+"\r\n版本："+Updates.Current); } catch {} }
     void Exit() { if(busy) { window.ShowPanel();return; }window.ExitRequested=true;window.Close();app.Shutdown(); }
-    public void Dispose() {timer.Stop();SystemEvents.UserPreferenceChanged-=ThemeChanged;registration.Unregister(null);quitRegistration.Unregister(null);signal.Dispose();quitSignal.Dispose();tray.Visible=false;tray.Dispose();if(icon!=null)icon.Dispose();}
+    public void Dispose() {updates.Dispose();timer.Stop();SystemEvents.UserPreferenceChanged-=ThemeChanged;registration.Unregister(null);quitRegistration.Unregister(null);signal.Dispose();quitSignal.Dispose();tray.Visible=false;tray.Dispose();if(icon!=null)icon.Dispose();}
 }
 
 static class TrayArt {
@@ -249,8 +278,9 @@ static class TrayArt {
 
 static class WidgetTests {
     public static void Run() {
-        if(VisualState.Green(null)||VisualState.Green(new State{Mode=0,Auto=1})||VisualState.Green(new State{Mode=0,Auto=0,Address="10.0.0.2"})||VisualState.Green(new State{Mode=1,Auto=1,Address="10.0.0.2"}))throw new Exception("Unverified green state");
-        if(!VisualState.Green(new State{Mode=0,Auto=1,Address="10.0.0.2"}))throw new Exception("Verified state not green");
+        if(VisualState.AppleReady(new State{Mode=1,Auto=1}) || VisualState.Green(new State{Mode=0,Auto=1,Address="10.0.0.2"}))throw new Exception("Unverified USB protocol");
+        if(VisualState.Green(null)||VisualState.Green(new State{Applied=true,Mode=0,Auto=1})||VisualState.Green(new State{Applied=true,Mode=0,Auto=0,Address="10.0.0.2"})||VisualState.Green(new State{Applied=true,Mode=1,Auto=1,Address="10.0.0.2"}))throw new Exception("Unverified green state");
+        if(!VisualState.Green(new State{Applied=true,Mode=0,Auto=1,Address="10.0.0.2"}))throw new Exception("Verified state not green");
     }
 }
 
@@ -260,10 +290,10 @@ static class Previews {
         var scenarios=new[] {"on","off","waiting","busy","error","long-error"};
         foreach(bool dark in new[]{false,true})foreach(string scenario in scenarios) {
             var w=new WidgetWindow(true,dark);
-            if(scenario=="on")w.Apply(new State{Mode=0,Auto=1,Address="10.0.0.2"},false,null,null);
-            if(scenario=="off")w.Apply(new State{Mode=1,Auto=1},false,null,null);
-            if(scenario=="waiting")w.Apply(new State{Mode=0,Auto=1},false,null,null);
-            if(scenario=="busy")w.Apply(new State{Mode=1,Auto=1},true,"正在恢复自动联网设置…",null);
+            if(scenario=="on")w.Apply(new State{Applied=true,Mode=0,Auto=1,Address="10.0.0.2"},false,null,null);
+            if(scenario=="off")w.Apply(new State{Applied=true,Mode=1,Auto=1},false,null,null);
+            if(scenario=="waiting")w.Apply(new State{Applied=true,Mode=0,Auto=1},false,null,null);
+            if(scenario=="busy")w.Apply(new State{Applied=true,Mode=1,Auto=1},true,"正在恢复自动联网设置…",null);
             if(scenario=="error")w.Apply(null,false,null,"请连接大疆 4G 模块。");
             if(scenario=="long-error")w.Apply(null,false,null,"尚未确认切换结果，请保持连接后刷新。若仍无响应，可拔插模块后重新检查；现在请勿直接拿去连接 iPad。");
             var root=w.Root;root.Width=328;

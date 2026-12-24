@@ -23,6 +23,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Device.cs"/>
+    <Compile Include="DeviceWorker.cs"/>
+    <Compile Include="Updates.cs"/>
     <Compile Include="Widget.cs"/>
     <Compile Include="ProtocolFixtures.cs"/>
     <EmbeddedResource Include="Widget.xaml" LogicalName="Widget.xaml"/>
