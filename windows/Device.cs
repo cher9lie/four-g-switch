@@ -27,8 +27,9 @@ static class Devices {
     [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr h);
     internal static bool IsTarget(string id) { return id.StartsWith("USB\\VID_2CA3&PID_4006&MI_02\\", StringComparison.OrdinalIgnoreCase); }
     internal static string NetworkCompatibility() {
-        Guid guid=new Guid("4d36e972-e325-11ce-bfc1-08002be10318");
-        IntPtr h=SetupDiGetClassDevs(ref guid,null,IntPtr.Zero,2);
+        // During re-enumeration MI_04 can be present before Windows binds a network driver.
+        Guid guid=Guid.Empty;
+        IntPtr h=SetupDiGetClassDevs(ref guid,"USB",IntPtr.Zero,2|4);
         if(h==new IntPtr(-1))return null;
         try {
             for(uint index=0;;index++) {
@@ -104,7 +105,7 @@ sealed class At : IAt {
 }
 
 sealed class State {
-    public string Port; public int Mode; public int Auto; public string Address;
+    public bool Applied; public string Port; public int Mode; public int Auto; public string Address;
     public string Describe() { return "设备：DJI 4G / 2CA3:4006\r\n控制接口："+Port+"\r\nusbnet="+Mode+"\r\nqcautoconnect="+Auto+"\r\n网卡 IPv4："+(Address ?? "尚未获取")+"\r\n"; }
 }
 static class Modem {
@@ -131,7 +132,9 @@ static class Modem {
         string name=Devices.Find();
         try {
             using(var at=new At(name)) {
-                return ReadFrom(at,name);
+                var state=ReadFrom(at,name);
+                state.Applied=Devices.ProtocolMatches(Devices.NetworkCompatibility(),state.Mode);
+                return state;
             }
         } catch (UnauthorizedAccessException) { throw new InvalidOperationException("网卡控制接口被占用，请先关闭其他网卡管理工具，再点刷新。"); }
     }
@@ -176,23 +179,31 @@ static class Modem {
             if(absent && Devices.ProtocolMatches(compatibility,target))break;
             Thread.Sleep(100);
         }
-        var after=WaitForAppliedMode(target,progress);
+        var after=WaitForAppliedMode(target,progress,false);
         if(!Verified(after,target))throw new InvalidOperationException("重启后的配置未通过验证，请刷新后检查。");
         return after;
     }
-    static State WaitForAppliedMode(int target,Action<string> progress) {
+    internal static bool CanRestart(string compatibility,int target,long elapsedMs,bool allowed) =>
+        allowed && elapsedMs>=5000 && Devices.ProtocolMatches(compatibility,1-target)
+        && !Devices.ProtocolMatches(compatibility,target);
+    static State WaitForAppliedMode(int target,Action<string> progress,bool allowRestart=true) {
         var elapsed=Stopwatch.StartNew();bool rebooted=false;
         while(elapsed.ElapsedMilliseconds<90000) {
             // Do not touch the old COM handle while the USB function is being replaced.
             // Reading it during re-enumeration can make the Quectel serial driver stall on close.
-            bool protocolApplied=Devices.ProtocolMatches(Devices.NetworkCompatibility(),target);
-            if(!protocolApplied && elapsed.ElapsedMilliseconds<5000) {Thread.Sleep(100);continue;}
-            State observed=null;try {observed=Read();}catch {}
+            var compatibility=Devices.NetworkCompatibility();
+            bool matches=Devices.ProtocolMatches(compatibility,target);
+            bool fallback=CanRestart(compatibility,target,elapsed.ElapsedMilliseconds,allowRestart && !rebooted);
+            if(!matches && !fallback) { Thread.Sleep(250); continue; }
+            State observed=null;
+            try { observed=Read(); } catch(Exception ex) when (ex is IOException || ex is TimeoutException || ex is InvalidOperationException || ex is Win32Exception) {}
             if(observed!=null && observed.Mode==target) {
-                if(protocolApplied)return observed;
-                // Other firmware may save the setting without applying it. Preserve a restart fallback.
-                if(!rebooted && elapsed.ElapsedMilliseconds>=5000) {
-                    progress("正在重启以应用网卡模式…");Reboot(observed.Port);rebooted=true;
+                if(observed.Applied)return observed;
+                if(fallback && Devices.ProtocolMatches(Devices.NetworkCompatibility(),1-target)) {
+                    progress("正在重启以应用网卡模式…");
+                    rebooted=true;
+                    Reboot(observed.Port);
+                    Thread.Sleep(1000);
                 }
             }
             Thread.Sleep(300);
@@ -216,7 +227,7 @@ static class Modem {
         progress("正在保存模式…");
         using(var at=new At(name)) {
             before=ReadFrom(at,name);
-            if(Verified(before,target) && (target==1 || before.Address!=null) && Devices.ProtocolMatches(Devices.NetworkCompatibility(),target))return before;
+            if(Verified(before,target) && (target==1 || before.Address!=null) && Devices.ProtocolMatches(Devices.NetworkCompatibility(),target)) { before.Applied=true; return before; }
             Write(at,target,before.Mode,before.Auto,false);
         }
         progress("正在等待网卡重新连接，请勿拔出…");
@@ -227,7 +238,7 @@ static class Modem {
         if(restoredAuto) {
             progress("正在恢复自动联网设置…");
             using(var at=new At(after.Port)) { Write(at,target,target,after.Auto,false); }
-            after=WaitForMode(Read, ()=>Thread.Sleep(300), 300, target, true);
+            after=WaitForAppliedMode(target,progress,false);
         }
         if(!Verified(after,target)) throw new InvalidOperationException("模式或自动联网设置未通过验证，请刷新后检查。");
         if(target==0 && restoredAuto && after.Address==null) {
@@ -238,12 +249,15 @@ static class Modem {
         }
         if(target==0 && after.Address==null) {
             progress("Windows 模式已确认，正在等待网络地址…");
+            // The five-second background refresh continues checking DHCP without locking the switch.
             var networkWait=Stopwatch.StartNew();
-            while(after.Address==null && networkWait.ElapsedMilliseconds<60000) {
+            while(after.Address==null && networkWait.ElapsedMilliseconds<10000) {
                 after.Address=Address();
                 if(after.Address==null)Thread.Sleep(250);
             }
         }
+        if(!Devices.ProtocolMatches(Devices.NetworkCompatibility(),target))
+            throw new IOException("网卡接口已变化，请刷新确认。");
         return after;
     }
 }
@@ -263,6 +277,12 @@ static class Tests {
         Throws(()=>Modem.Value("\r\n+QCFG: \"usbnet\",0\r\nERROR\r\n","usbnet"));
         Throws(()=>Modem.Value("\r\n+QCFG: \"usbnet\",0\r\n","usbnet"));
         Check(Devices.IsTarget("USB\\VID_2CA3&PID_4006&MI_02\\abc")); Check(!Devices.IsTarget("USB\\VID_2CA3&PID_4006&MI_00\\abc")); Check(!Devices.IsTarget("BTHENUM\\COM11"));
+        const string old="USB\\Class_ff&SubClass_ff&Prot_ff";
+        Check(!Modem.CanRestart(null,1,9000,true));
+        Check(!Modem.CanRestart(old,1,4999,true));
+        Check(!Modem.CanRestart(old,1,7000,false));
+        Check(!Modem.CanRestart(old,0,7000,true));
+        Check(Modem.CanRestart(old,1,5000,true));
         var f=new Fake(); Modem.Write(f,0,1,0); Check(f.Calls[0]=="AT+QCFG=\"qcautoconnect\",1"); Check(f.Calls[2]=="AT+QCFG=\"usbnet\",0"); Check(f.Calls[3]=="AT+CFUN=1,1");
         f=new Fake(); Modem.Write(f,1,1,1); Check(f.Calls.Count==0);
         f=new Fake{Disconnect=true}; Modem.Write(f,1,0,1); Check(f.Calls.Count==1);
