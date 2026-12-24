@@ -138,7 +138,7 @@ sealed class WidgetWindow : Window {
         if(busy) status.Text=$"请勿拔出网卡 · {seconds} 秒";
     }
     static string ShortProgress(string p) {
-        if(string.IsNullOrEmpty(p))return "正在读取网卡配置";
+        if(string.IsNullOrEmpty(p)||p.Contains("读取"))return "正在读取网卡配置";
         if(p.Contains("恢复 Windows"))return "正在恢复 Windows 连接";
         if(p.Contains("重启"))return "正在等待模块重启";
         if(p.Contains("数据连接"))return "正在建立数据连接";
@@ -187,6 +187,7 @@ sealed class WidgetHost : IDisposable {
     readonly Stopwatch elapsed=new();
     readonly DispatcherTimer clock=new() { Interval=TimeSpan.FromSeconds(1) };
     int operation;
+    string lastSwitch="尚未切换";
     State state;bool busy;string error;Drawing.Icon icon;
     public WidgetHost(Application application) {
         app=application;window=new WidgetWindow(false,Palette.SystemDark());
@@ -220,7 +221,10 @@ sealed class WidgetHost : IDisposable {
     async Task Refresh() {
         if(busy)return;
         if(!await gate.WaitAsync(0))return;
-        try { state=await Task.Run(()=>DeviceWorker.Read());error=null; }
+        try {
+            state=await Task.Run(()=>DeviceWorker.Read());
+            if(!busy)error=null;
+        }
         catch(Exception e) { state=null;error=Friendly(e.Message); }
         finally { gate.Release();Paint(); }
     }
@@ -238,8 +242,12 @@ sealed class WidgetHost : IDisposable {
             state=await Task.Run(()=>DeviceWorker.Switch(target,t=>app.Dispatcher.BeginInvoke((Action)(()=>{
                 if(busy && operation==id) { error=t;Paint(); }
             }))));
+            lastSwitch=$"已核对模式 {target}，耗时 {elapsed.Elapsed.TotalSeconds:F1} 秒";
             error=null;
-        } catch(Exception e) { state=null;error=Friendly(e.Message);window.ShowPanel(); }
+        } catch(Exception e) {
+            lastSwitch=$"{error}，耗时 {elapsed.Elapsed.TotalSeconds:F1} 秒，{Friendly(e.Message)}";
+            state=null;error=Friendly(e.Message);window.ShowPanel();
+        }
         finally {
             clock.Stop();elapsed.Stop();busy=false;
             if(owned)gate.Release();
@@ -251,7 +259,7 @@ sealed class WidgetHost : IDisposable {
         if(text.Contains("被占用"))return "控制接口被占用，请先关闭其他网卡工具。";
         return text;
     }
-    void Copy() { try { Clipboard.SetText((state==null?"未读取到配置\r\n":state.Describe())+"状态："+(error??"已读取")+"\r\n版本：3.0.0"); } catch {} }
+    void Copy() { try { Clipboard.SetText((state==null?"未读取到配置\r\n":state.Describe())+"状态："+(error??"已读取")+"\r\n上次切换："+lastSwitch+"\r\n版本："+Updates.Current); } catch {} }
     void Exit() { if(busy) { window.ShowPanel();return; }window.ExitRequested=true;window.Close();app.Shutdown(); }
     public void Dispose() {updates.Dispose();timer.Stop();SystemEvents.UserPreferenceChanged-=ThemeChanged;registration.Unregister(null);quitRegistration.Unregister(null);signal.Dispose();quitSignal.Dispose();tray.Visible=false;tray.Dispose();if(icon!=null)icon.Dispose();}
 }

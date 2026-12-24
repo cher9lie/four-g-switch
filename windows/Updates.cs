@@ -17,9 +17,10 @@ sealed class Updates : IDisposable {
     static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FourGSwitch");
     static readonly string Disabled = Path.Combine(DirectoryPath,"updates.disabled");
     static readonly string Stamp = Path.Combine(DirectoryPath,"updates.checked");
-    static readonly string Current = typeof(Updates).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion.Split('+')[0];
+    internal static readonly string Current = typeof(Updates).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion.Split('+')[0];
     readonly Forms.Timer timer = new() { Interval=3600000 };
     readonly Forms.ToolStripMenuItem check = new("检查更新");
+    readonly Forms.ToolStripMenuItem download = new("查看新版") { Visible=false };
     readonly Forms.ToolStripMenuItem automatic = new("自动检查更新") { Checked=!File.Exists(Disabled), CheckOnClick=true };
     readonly Forms.NotifyIcon tray;
     bool checking, disposed;
@@ -27,11 +28,9 @@ sealed class Updates : IDisposable {
 
     public Updates(Forms.ContextMenuStrip menu, Forms.NotifyIcon tray) {
         this.tray=tray;
-        menu.Items.Add(check);menu.Items.Add(automatic);
-        check.Click+=async (_,_)=> {
-            if(latest==null) await Check(true);
-            else Open();
-        };
+        menu.Items.Add(download);menu.Items.Add(check);menu.Items.Add(automatic);
+        check.Click+=async (_,_)=>await Check(true);
+        download.Click+=(_,_)=>Open();
         automatic.Click+=async (_,_)=> {
             try {
                 Directory.CreateDirectory(DirectoryPath);
@@ -98,7 +97,7 @@ sealed class Updates : IDisposable {
         } catch { if(manual)Notify("检查更新失败，请检查网络后重试。"); }
         finally {
             checking=false;
-            if(!disposed) { check.Enabled=true;check.Text=latest==null?"检查更新":"下载新版 "+latest; }
+            if(!disposed) { check.Enabled=true;download.Visible=latest!=null;download.Text="查看新版 "+latest; }
         }
     }
     public void Dispose() { disposed=true; timer.Dispose();tray.BalloonTipClicked-=OnClick; }

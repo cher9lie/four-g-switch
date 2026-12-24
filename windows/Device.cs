@@ -106,7 +106,7 @@ sealed class At : IAt {
 
 sealed class State {
     public bool Applied; public string Port; public int Mode; public int Auto; public string Address;
-    public string Describe() { return "设备：DJI 4G / 2CA3:4006\r\n控制接口："+Port+"\r\nusbnet="+Mode+"\r\nqcautoconnect="+Auto+"\r\n网卡 IPv4："+(Address ?? "尚未获取")+"\r\n"; }
+    public string Describe() { return "设备：DJI 4G / 2CA3:4006\r\n控制接口："+Port+"\r\nusbnet="+Mode+"\r\nqcautoconnect="+Auto+"\r\nUSB 接口已确认："+Applied+"\r\n网卡 IPv4："+(Address ?? "尚未获取")+"\r\n"; }
 }
 static class Modem {
     internal static int Value(string response, string key) {
